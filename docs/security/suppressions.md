@@ -9,7 +9,8 @@
 | SAST-02 | gosec G304 | internal/config/config.go, `os.Open(path)` у `LoadDotEnv` | Єдиний виклик у продуктовому коді — `config.LoadDotEnv(".env")` із літералом; шлях не залежить від користувацького вводу чи мережі. | `grep -rn LoadDotEnv` (виклики лише в cmd/bot та тестах) |
 | SAST-06 | gosec G101 | cmd/dastrunner/main.go, константа `token` | Синтетичний токен для локального fake-сервера; сервер приймає лише його. | огляд коду |
 | SAST-07 | gosec G304 | cmd/dastrunner/main.go, `os.ReadFile(path)` у `sha` | Шлях до бінарника бота задає оператор прапорцем `-bot`; локальний інструмент, не мережевий вхід. | огляд коду |
-| SECRET-01 | gitleaks generic-api-key | .env.example:4 (`.gitleaksignore`) | Значення `replace_with_64_hex_chars` — заглушка, не ключ. | тест `TestEnvExampleContainsOnlyUnusablePlaceholders`: значення з .env.example не утворюють валідної конфігурації |
 | SCOPE-01 | gosec `-exclude-dir` | security/control | Контрольний навмисно вразливий модуль; сканується окремо (`scripts/sast-control.ps1`), у застосунок не входить. | `scripts/sast-control.ps1` доводить, що він виявляє G404, G204, G306 |
 
-Перелік мають збігатися з `grep -rn "#nosec" --include=*.go .` та `.gitleaksignore`.
+Перелік має збігатися з `grep -rn "#nosec" --include=*.go .`. Записів у `.gitleaksignore` немає: під час ЛР №11 gitleaks не позначав жодного файла репозиторію.
+
+Примітка (не виняток): локальний файл `.env` з робочим ключем не входить до репозиторію (у `.gitignore`; `git ls-files .env` порожній, `git log --all -- .env` порожній), але сканування робочого каталогу з `--no-git` його бачить і дає 1 сигнал `generic-api-key`. Для перевірки репозиторію використовують `gitleaks detect --source . --redact` (історія git) — результат 0 знахідок; у чистому клоні (CI) `.env` відсутній.
