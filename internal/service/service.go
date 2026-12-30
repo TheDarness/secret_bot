@@ -26,6 +26,7 @@ type Store interface {
 	GetAndDelete(hash string) (domain.Record, error)
 	Revoke(hash string, senderID int64) (domain.Record, error)
 	SetCodeMessage(hash string, msgID int64) bool
+	ActiveCount(senderID int64) int
 }
 
 // Gate — що потрібно від Rate Limiter.
@@ -49,6 +50,7 @@ const maxCodeGenAttempts = 5
 type session struct {
 	state State
 	ttl   time.Duration
+	at    time.Time // остання активність
 }
 
 type Service struct {
@@ -94,10 +96,30 @@ func (s *Service) State(userID int64) State {
 }
 
 // StartNew починає діалог (скидаючи попередню чернетку).
-func (s *Service) StartNew(userID int64) {
+// Якщо користувач досяг ліміту активних секретів, діалог не починається (ErrQuotaExceeded).
+func (s *Service) StartNew(userID int64) error {
+	if s.store.ActiveCount(userID) >= domain.MaxActiveSecretsPerUser {
+		return domain.ErrQuotaExceeded
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sessions[userID] = &session{state: StateChoosingTTL}
+	s.sessions[userID] = &session{state: StateChoosingTTL, at: s.now()}
+	return nil
+}
+
+// CleanupSessions скидає діалоги, неактивні довше idle; повертає кількість скинутих.
+func (s *Service) CleanupSessions(idle time.Duration) int {
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for id, ss := range s.sessions {
+		if now.Sub(ss.at) >= idle {
+			delete(s.sessions, id)
+			n++
+		}
+	}
+	return n
 }
 
 // Cancel очищує стан; повертає true, якщо було що скасовувати.
@@ -118,6 +140,7 @@ func (s *Service) AskCustomTTL(userID int64) error {
 		return domain.ErrInvalidState
 	}
 	ss.state = StateAwaitingCustomTTL
+	ss.at = s.now()
 	return nil
 }
 
@@ -134,6 +157,7 @@ func (s *Service) SelectTTL(userID int64, ttl time.Duration) error {
 	}
 	ss.ttl = ttl
 	ss.state = StateAwaitingSecret
+	ss.at = s.now()
 	return nil
 }
 

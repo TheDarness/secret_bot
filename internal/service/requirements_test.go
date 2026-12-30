@@ -36,14 +36,14 @@ func TestCustomTTLBoundaries(t *testing.T) {
 	bad := []time.Duration{0, time.Minute - time.Second, 24*time.Hour + time.Second, -time.Minute}
 	for _, d := range ok {
 		e := newEnv(t)
-		e.svc.StartNew(1)
+		mustStart(t, e.svc, 1)
 		if err := e.svc.SelectTTL(1, d); err != nil {
 			t.Errorf("ttl %v must be accepted: %v", d, err)
 		}
 	}
 	for _, d := range bad {
 		e := newEnv(t)
-		e.svc.StartNew(1)
+		mustStart(t, e.svc, 1)
 		if err := e.svc.SelectTTL(1, d); err != domain.ErrInvalidTTL {
 			t.Errorf("ttl %v must be rejected, got %v", d, err)
 		}
@@ -54,13 +54,13 @@ func TestCustomTTLBoundaries(t *testing.T) {
 func TestNFR07_FourThousandAndOne(t *testing.T) {
 	e := newEnv(t)
 	for _, n := range []int{4001, 4095, 4096} {
-		e.svc.StartNew(1)
+		mustStart(t, e.svc, 1)
 		_ = e.svc.SelectTTL(1, time.Hour)
 		if _, err := e.svc.CreateSecret(1, 1, []byte(strings.Repeat("щ", n))); err != nil {
 			t.Errorf("%d символів мають прийматися: %v", n, err)
 		}
 	}
-	e.svc.StartNew(1)
+	mustStart(t, e.svc, 1)
 	_ = e.svc.SelectTTL(1, time.Hour)
 	if _, err := e.svc.CreateSecret(1, 1, []byte(strings.Repeat("щ", 4097))); err != domain.ErrTextTooLong {
 		t.Errorf("4097 символів мають відхилятися: %v", err)
@@ -81,7 +81,7 @@ func TestNFR08_MaxRecordSizeAndMemoryFor10kRecords(t *testing.T) {
 	codes := make([]string, 0, records)
 	for i := 0; i < records; i++ {
 		uid := int64(i + 1)
-		e.svc.StartNew(uid)
+		mustStart(t, e.svc, uid)
 		_ = e.svc.SelectTTL(uid, time.Hour)
 		c, err := e.svc.CreateSecret(uid, uid, []byte(strings.Repeat("🔐", 4096)))
 		if err != nil {
@@ -92,7 +92,10 @@ func TestNFR08_MaxRecordSizeAndMemoryFor10kRecords(t *testing.T) {
 	runtime.GC()
 	runtime.ReadMemStats(&after)
 
-	used := int64(after.HeapAlloc) - int64(before.HeapAlloc)
+	var used uint64
+	if after.HeapAlloc > before.HeapAlloc {
+		used = after.HeapAlloc - before.HeapAlloc
+	}
 	t.Logf("10 000 max-size records: heap delta = %.1f MiB", float64(used)/(1<<20))
 	if used > 200_000_000 { // 200 МБ за вимогою NFR-08 (десяткові, суворіше за MiB)
 		t.Fatalf("memory for %d records = %d bytes, limit 200 MB", records, used)

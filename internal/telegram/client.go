@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -17,6 +18,10 @@ const (
 	DefaultBaseURL = "https://api.telegram.org"
 	PollTimeoutSec = 30
 	HTTPTimeout    = 35 * time.Second // 30 с long polling + 5 с запасу
+
+	// maxResponseBytes — верхня межа тіла відповіді Bot API (100 оновлень по ≤ 4 КіБ тексту
+	// із службовими полями — десятки КіБ). Понад ліміт відповідь вважається недійсною.
+	maxResponseBytes = 8 << 20
 )
 
 // ---------- Типи Bot API ----------
@@ -127,7 +132,7 @@ func (c *Client) call(ctx context.Context, method string, payload, out any) erro
 	defer resp.Body.Close()
 
 	var r apiResponse
-	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&r); err != nil {
 		return &APIError{Code: resp.StatusCode, Description: "invalid response from telegram"}
 	}
 	if !r.OK {

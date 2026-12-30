@@ -4,6 +4,7 @@ package config
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 
@@ -17,7 +18,7 @@ type Config struct {
 
 // LoadDotEnv зчитує KEY=VALUE з файлу (якщо він є), не перезаписуючи вже задані змінні.
 func LoadDotEnv(path string) error {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- шлях задає розробник (єдиний виклик — літерал ".env" у cmd/bot), не користувацький ввід; реєстр SAST-02
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
@@ -26,7 +27,9 @@ func LoadDotEnv(path string) error {
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
+	lineNo := 0
 	for sc.Scan() {
+		lineNo++
 		line := strings.TrimSpace(sc.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -37,7 +40,9 @@ func LoadDotEnv(path string) error {
 		}
 		k, v = strings.TrimSpace(k), strings.Trim(strings.TrimSpace(v), `"'`)
 		if _, exists := os.LookupEnv(k); !exists {
-			os.Setenv(k, v)
+			if err := os.Setenv(k, v); err != nil {
+				return fmt.Errorf("%s: invalid variable name on line %d", path, lineNo) // значення не друкуємо
+			}
 		}
 	}
 	return sc.Err()

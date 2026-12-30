@@ -11,6 +11,7 @@ import (
 
 	"secretbot/internal/config"
 	"secretbot/internal/crypto"
+	"secretbot/internal/domain"
 	"secretbot/internal/ratelimit"
 	"secretbot/internal/service"
 	"secretbot/internal/storage"
@@ -20,7 +21,10 @@ import (
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
 
-	_ = config.LoadDotEnv(".env")
+	if err := config.LoadDotEnv(".env"); err != nil {
+		log.Error("cannot read .env", "error", err.Error())
+		os.Exit(1)
+	}
 	cfg, err := config.FromEnv()
 	if err != nil {
 		log.Error("configuration error", "error", err.Error())
@@ -44,7 +48,10 @@ func main() {
 	defer stop()
 
 	// Фоновий воркер: раз на 60 с чистить прострочені секрети та застарілі лічильники.
-	go repo.RunCleaner(ctx, 60*time.Second, func() { limiter.Cleanup() })
+	go repo.RunCleaner(ctx, 60*time.Second, func() {
+		limiter.Cleanup()
+		svc.CleanupSessions(domain.SessionIdleTimeout)
+	})
 
 	err = client.SetMyCommands(ctx, []telegram.BotCommand{
 		{Command: "new", Description: "створити секрет"},

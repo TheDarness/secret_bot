@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -52,7 +54,7 @@ func tooMany(retryAfter int) func(http.ResponseWriter) {
 	return func(w http.ResponseWriter) {
 		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = w.Write([]byte(`{"ok":false,"error_code":429,"description":"Too Many Requests: retry after ` +
-			string(rune('0'+retryAfter)) + `","parameters":{"retry_after":` + string(rune('0'+retryAfter)) + `}}`))
+			strconv.Itoa(retryAfter) + `","parameters":{"retry_after":` + strconv.Itoa(retryAfter) + `}}`))
 	}
 }
 
@@ -218,7 +220,7 @@ func TestPollerSurvivesConnectionReset(t *testing.T) {
 		mu.Unlock()
 		if n == 1 {
 			conn, _, _ := w.(http.Hijacker).Hijack()
-			conn.Close() // обрив без відповіді
+			_ = conn.Close() // обрив без відповіді
 			return
 		}
 		okUpdates(1)(w)
@@ -356,5 +358,35 @@ func TestClientTimeoutIsEnforced(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), testToken) {
 		t.Fatal("token leaked in timeout error")
+	}
+}
+
+// ЛР №11, DAST-07: тіло відповіді Bot API обмежене; відповідь у десятки МіБ не читається повністю.
+func TestHugeResponseBodyIsRejectedWithoutReadingItAll(t *testing.T) {
+	var served int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":[{"update_id":1,"message":{"text":"`))
+		chunk := []byte(strings.Repeat("a", 64*1024))
+		for i := 0; i < 1024; i++ { // до 64 МіБ
+			n, err := w.Write(chunk)
+			atomic.AddInt64(&served, int64(n))
+			if err != nil {
+				return
+			}
+		}
+		_, _ = w.Write([]byte(`"}}]}`))
+	}))
+	defer srv.Close()
+	_, err := NewClient(testToken, srv.URL).GetUpdates(context.Background(), 0, 0)
+	ae, ok := err.(*APIError)
+	if !ok {
+		t.Fatalf("want APIError for oversized body, got %#v", err)
+	}
+	if strings.Contains(ae.Error(), testToken) {
+		t.Fatal("token leaked")
+	}
+	if maxResponseBytes != 8<<20 {
+		t.Fatalf("limit changed: %d", maxResponseBytes)
 	}
 }

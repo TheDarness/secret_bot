@@ -11,15 +11,39 @@ import (
 )
 
 type Repository struct {
-	mu  sync.RWMutex
-	m   map[string]domain.Record
-	now func() time.Time
+	mu       sync.RWMutex
+	m        map[string]domain.Record
+	bySender map[int64]int
+	perUser  int
+	total    int
+	now      func() time.Time
 }
 
 func New() *Repository { return NewWithClock(time.Now) }
 
 func NewWithClock(now func() time.Time) *Repository {
-	return &Repository{m: make(map[string]domain.Record), now: now}
+	return NewWithLimits(now, domain.MaxActiveSecretsPerUser, domain.MaxTotalSecrets)
+}
+
+// NewWithLimits задає квоти: активних секретів на відправника та загалом (0 = без обмеження).
+func NewWithLimits(now func() time.Time, perUser, total int) *Repository {
+	return &Repository{m: make(map[string]domain.Record), bySender: make(map[int64]int), perUser: perUser, total: total, now: now}
+}
+
+func (r *Repository) drop(hash string, rec domain.Record) {
+	delete(r.m, hash)
+	if r.bySender[rec.SenderID] <= 1 {
+		delete(r.bySender, rec.SenderID)
+	} else {
+		r.bySender[rec.SenderID]--
+	}
+}
+
+// ActiveCount — кількість активних секретів відправника.
+func (r *Repository) ActiveCount(senderID int64) int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.bySender[senderID]
 }
 
 // Put додає запис; повертає ErrCodeCollision, якщо такий хеш уже існує
@@ -30,7 +54,14 @@ func (r *Repository) Put(hash string, rec domain.Record) error {
 	if _, exists := r.m[hash]; exists {
 		return domain.ErrCodeCollision
 	}
+	if r.perUser > 0 && r.bySender[rec.SenderID] >= r.perUser {
+		return domain.ErrQuotaExceeded
+	}
+	if r.total > 0 && len(r.m) >= r.total {
+		return domain.ErrStorageFull
+	}
 	r.m[hash] = rec
+	r.bySender[rec.SenderID]++
 	return nil
 }
 
@@ -43,7 +74,7 @@ func (r *Repository) GetAndDelete(hash string) (domain.Record, error) {
 	if !ok {
 		return domain.Record{}, domain.ErrSecretNotFound
 	}
-	delete(r.m, hash)
+	r.drop(hash, rec)
 	return rec, nil
 }
 
@@ -58,7 +89,7 @@ func (r *Repository) Revoke(hash string, senderID int64) (domain.Record, error) 
 	if rec.SenderID != senderID {
 		return domain.Record{}, domain.ErrUnauthorizedRevoke
 	}
-	delete(r.m, hash)
+	r.drop(hash, rec)
 	crypto.Wipe(rec.Blob)
 	rec.Blob = nil
 	return rec, nil
@@ -86,7 +117,7 @@ func (r *Repository) CleanExpired() int {
 	for h, rec := range r.m {
 		if !rec.ExpiresAt.After(now) {
 			crypto.Wipe(rec.Blob)
-			delete(r.m, h)
+			r.drop(h, rec)
 			n++
 		}
 	}

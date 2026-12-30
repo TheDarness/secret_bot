@@ -33,7 +33,7 @@ func TestCreateSecretEncryptionFailureStoresNothing(t *testing.T) {
 	boom := errors.New("cipher unavailable")
 	repo := storage.New()
 	svc := New(failingCrypto{encErr: boom}, repo, ratelimit.New(), nil)
-	svc.StartNew(1)
+	mustStart(t, svc, 1)
 	_ = svc.SelectTTL(1, time.Hour)
 	buf := []byte("secret-to-lose")
 	if _, err := svc.CreateSecret(1, 1, buf); !errors.Is(err, boom) {
@@ -53,7 +53,7 @@ func TestCreateSecretCodeGenerationFailureStoresNothing(t *testing.T) {
 	boom := errors.New("rng unavailable")
 	repo := storage.New()
 	svc := New(failingCrypto{genErr: boom}, repo, ratelimit.New(), nil)
-	svc.StartNew(1)
+	mustStart(t, svc, 1)
 	_ = svc.SelectTTL(1, time.Hour)
 	if _, err := svc.CreateSecret(1, 1, []byte("x")); !errors.Is(err, boom) {
 		t.Fatalf("got %v", err)

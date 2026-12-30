@@ -1,0 +1,2 @@
+# Хибне спрацювання SECRET-01: .env.example містить лише заглушку (перевіряє TestEnvExampleContainsOnlyUnusablePlaceholders)
+.env.example:generic-api-key:4

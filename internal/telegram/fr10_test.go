@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"secretbot/internal/crypto"
+	"secretbot/internal/domain"
 	"secretbot/internal/ratelimit"
 	"secretbot/internal/service"
 	"secretbot/internal/storage"
@@ -214,5 +215,40 @@ func TestSecretLostButNotReusableWhenDeliveryFails(t *testing.T) {
 	h.say(receiver, "/get "+code)
 	if h.api.last(receiver) != msgNotFound {
 		t.Fatalf("second attempt must not resurrect the secret: %q", h.api.last(receiver))
+	}
+}
+
+// ---- ЛР №11 ----
+
+// DAST-05 / CL-15: після 20 активних секретів /new відхиляється з повідомленням, діалог не починається.
+func TestNewIsRefusedAtQuotaWithClearMessage(t *testing.T) {
+	h, _ := newClockHarness(t)
+	for i := 0; i < domain.MaxActiveSecretsPerUser; i++ {
+		h.create(t, "ttl:3600", "s")
+	}
+	before := len(h.api.sent)
+	h.say(sender, "/new")
+	if len(h.api.sent) != before+1 || h.api.last(sender) != msgQuota() {
+		t.Fatalf("expected quota message, got %q", h.api.last(sender))
+	}
+	if h.api.sent[len(h.api.sent)-1].Opts.Keyboard != nil {
+		t.Fatal("no TTL keyboard must be offered at quota")
+	}
+}
+
+// DAST-04 / NFR-04: довга або керівна команда не потрапляє в журнал дослівно.
+func TestUnknownCommandIsNotLoggedVerbatim(t *testing.T) {
+	h, _ := newClockHarness(t)
+	h.say(attacker, "/"+strings.Repeat("c", 100_000))
+	h.say(attacker, "/x\x1b[31m\nforged")
+	logs := h.logs.String()
+	if len(logs) > 1024 {
+		t.Fatalf("log grew by %d bytes for two unknown commands", len(logs))
+	}
+	if strings.Contains(logs, "cccccc") || strings.Contains(logs, "forged") || strings.Contains(logs, "\x1b") {
+		t.Fatal("attacker-controlled command text reached the log")
+	}
+	if !strings.Contains(logs, "cmd=unknown") {
+		t.Fatalf("expected generic label cmd=unknown in log: %s", logs)
 	}
 }

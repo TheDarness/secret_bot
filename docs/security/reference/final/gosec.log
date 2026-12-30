@@ -1,0 +1,53 @@
+[gosec] 2026/12/24 02:16:17 Including rules: default
+[gosec] 2026/12/24 02:16:17 Excluding rules: default
+[gosec] 2026/12/24 02:16:17 Including analyzers: default
+[gosec] 2026/12/24 02:16:17 Excluding analyzers: default
+[gosec] 2026/12/24 02:16:17 Import directory: /tmp/lab11/internal/fakegram
+[gosec] 2026/12/24 02:16:17 Checking package: fakegram
+[gosec] 2026/12/24 02:16:17 Checking file: /tmp/lab11/internal/fakegram/fakegram.go
+[gosec] 2026/12/24 02:16:17 Import directory: /tmp/lab11/internal/logsafe
+[gosec] 2026/12/24 02:16:17 Checking package: logsafe
+[gosec] 2026/12/24 02:16:17 Checking file: /tmp/lab11/internal/logsafe/logsafe.go
+[gosec] 2026/12/24 02:16:17 Import directory: /tmp/lab11/internal/ratelimit
+[gosec] 2026/12/24 02:16:17 Checking package: ratelimit
+[gosec] 2026/12/24 02:16:17 Checking file: /tmp/lab11/internal/ratelimit/ratelimit.go
+[gosec] 2026/12/24 02:16:17 Import directory: /tmp/lab11/internal/storage
+[gosec] 2026/12/24 02:16:17 Checking package: storage
+[gosec] 2026/12/24 02:16:17 Checking file: /tmp/lab11/internal/storage/storage.go
+[gosec] 2026/12/24 02:16:17 Import directory: /tmp/lab11/cmd/dastrunner
+[gosec] 2026/12/24 02:16:17 Checking package: main
+[gosec] 2026/12/24 02:16:17 Checking file: /tmp/lab11/cmd/dastrunner/main.go
+[gosec] 2026/12/24 02:16:17 Checking file: /tmp/lab11/cmd/dastrunner/procinfo_linux.go
+[gosec] 2026/12/24 02:16:17 Import directory: /tmp/lab11/cmd/loadtest
+[gosec] 2026/12/24 02:16:17 Checking package: main
+[gosec] 2026/12/24 02:16:17 Checking file: /tmp/lab11/cmd/loadtest/main.go
+[gosec] 2026/12/24 02:16:17 Import directory: /tmp/lab11/e2e
+[gosec] 2026/12/24 02:16:17 Import directory: /tmp/lab11/internal/crypto
+[gosec] 2026/12/24 02:16:17 Checking package: crypto
+[gosec] 2026/12/24 02:16:17 Checking file: /tmp/lab11/internal/crypto/crypto.go
+[gosec] 2026/12/24 02:16:17 Import directory: /tmp/lab11/internal/service
+[gosec] 2026/12/24 02:16:17 Checking package: service
+[gosec] 2026/12/24 02:16:17 Checking file: /tmp/lab11/internal/service/service.go
+[gosec] 2026/12/24 02:16:17 Import directory: /tmp/lab11/internal/telegram
+[gosec] 2026/12/24 02:16:17 Checking package: telegram
+[gosec] 2026/12/24 02:16:17 Checking file: /tmp/lab11/internal/telegram/client.go
+[gosec] 2026/12/24 02:16:17 Checking file: /tmp/lab11/internal/telegram/gateway.go
+[gosec] 2026/12/24 02:16:18 Import directory: /tmp/lab11/cmd/bot
+[gosec] 2026/12/24 02:16:18 Checking package: main
+[gosec] 2026/12/24 02:16:18 Checking file: /tmp/lab11/cmd/bot/main.go
+[gosec] 2026/12/24 02:16:18 Import directory: /tmp/lab11/internal/config
+[gosec] 2026/12/24 02:16:18 Checking package: config
+[gosec] 2026/12/24 02:16:18 Checking file: /tmp/lab11/internal/config/config.go
+[gosec] 2026/12/24 02:16:18 Import directory: /tmp/lab11/internal/domain
+[gosec] 2026/12/24 02:16:18 Checking package: domain
+[gosec] 2026/12/24 02:16:18 Checking file: /tmp/lab11/internal/domain/domain.go
+Results:
+
+
+[1;36mSummary:[0m
+  Gosec  : 2.31.0
+  Files  : 14
+  Lines  : 3154
+  Nosec  : 4
+  Issues : [1;32m0[0m
+

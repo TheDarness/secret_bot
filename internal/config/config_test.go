@@ -55,3 +55,34 @@ func TestLoadDotEnv(t *testing.T) {
 		t.Fatal("missing .env must not be an error")
 	}
 }
+
+// ЛР №11, SAST-04: помилка Setenv більше не ігнорується, а значення не потрапляє в текст помилки.
+func TestLoadDotEnvReportsInvalidVariableNameWithoutEchoingValue(t *testing.T) {
+	p := filepath.Join(t.TempDir(), ".env")
+	_ = os.WriteFile(p, []byte("GOOD_ONE=1\n=SUPER-SECRET-VALUE\n"), 0o600)
+	defer os.Unsetenv("GOOD_ONE")
+	err := LoadDotEnv(p)
+	if err == nil {
+		t.Fatal("invalid variable name must be reported")
+	}
+	if strings.Contains(err.Error(), "SUPER-SECRET-VALUE") {
+		t.Fatalf("error leaks the value: %v", err)
+	}
+}
+
+// ЛР №11, SECRET-01: приклад .env.example містить лише заглушки, які не є робочим ключем/токеном.
+func TestEnvExampleContainsOnlyUnusablePlaceholders(t *testing.T) {
+	b, err := os.ReadFile("../../.env.example")
+	if err != nil {
+		t.Skip(".env.example not found")
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok && !strings.HasPrefix(k, "#") {
+			t.Setenv(k, v)
+		}
+	}
+	if _, err := FromEnv(); err == nil {
+		t.Fatal(".env.example values must NOT form a valid configuration (placeholders only)")
+	}
+}

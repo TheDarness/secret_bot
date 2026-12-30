@@ -176,3 +176,72 @@ func BenchmarkPutGetAndDelete(b *testing.B) {
 		}
 	})
 }
+
+// ---- ЛР №11: квоти ----
+
+func TestPutEnforcesPerSenderQuotaAndCountersAreConsistent(t *testing.T) {
+	clk := newClock()
+	r := NewWithLimits(clk.Now, 3, 0)
+	for i, h := range []string{"a", "b", "c"} {
+		if err := r.Put(h, domain.Record{SenderID: 1, ExpiresAt: clk.Now().Add(time.Hour)}); err != nil {
+			t.Fatalf("put %d: %v", i, err)
+		}
+	}
+	if err := r.Put("d", domain.Record{SenderID: 1}); err != domain.ErrQuotaExceeded {
+		t.Fatalf("4th put by one sender must fail with quota, got %v", err)
+	}
+	if err := r.Put("e", domain.Record{SenderID: 2}); err != nil {
+		t.Fatalf("other sender must be unaffected: %v", err)
+	}
+	if r.ActiveCount(1) != 3 || r.ActiveCount(2) != 1 {
+		t.Fatalf("counters %d/%d", r.ActiveCount(1), r.ActiveCount(2))
+	}
+	_, _ = r.GetAndDelete("a")
+	if r.ActiveCount(1) != 2 {
+		t.Fatal("GetAndDelete must release the slot")
+	}
+	if _, err := r.Revoke("b", 1); err != nil || r.ActiveCount(1) != 1 {
+		t.Fatal("Revoke must release the slot")
+	}
+	_ = r.Put("f", domain.Record{SenderID: 1, ExpiresAt: clk.Now().Add(-time.Second)})
+	r.CleanExpired()
+	if r.ActiveCount(1) != 1 { // c лишився, f прострочений і стертий
+		t.Fatalf("CleanExpired must release the slot, count=%d", r.ActiveCount(1))
+	}
+	if err := r.Put("c", domain.Record{SenderID: 9}); err != domain.ErrCodeCollision {
+		t.Fatalf("collision must win over quota checks: %v", err)
+	}
+}
+
+func TestPutEnforcesTotalCapacity(t *testing.T) {
+	r := NewWithLimits(time.Now, 0, 2)
+	_ = r.Put("a", domain.Record{SenderID: 1})
+	_ = r.Put("b", domain.Record{SenderID: 2})
+	if err := r.Put("c", domain.Record{SenderID: 3}); err != domain.ErrStorageFull {
+		t.Fatalf("want ErrStorageFull, got %v", err)
+	}
+	_, _ = r.GetAndDelete("a")
+	if err := r.Put("c", domain.Record{SenderID: 3}); err != nil {
+		t.Fatalf("capacity must be released: %v", err)
+	}
+}
+
+// Гонка: 100 паралельних Put від одного відправника при квоті 20 — рівно 20 успіхів.
+func TestConcurrentPutNeverExceedsQuota(t *testing.T) {
+	r := NewWithLimits(time.Now, 20, 0)
+	var wg sync.WaitGroup
+	var ok int32
+	for i := 0; i < 100; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if r.Put(string(rune('A'+i%26))+time.Duration(i).String(), domain.Record{SenderID: 1}) == nil {
+				atomic.AddInt32(&ok, 1)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if ok != 20 || r.ActiveCount(1) != 20 {
+		t.Fatalf("stored %d, counter %d, want exactly 20", ok, r.ActiveCount(1))
+	}
+}

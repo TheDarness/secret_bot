@@ -27,8 +27,10 @@ const (
 	msgNothing   = "Немає активної операції для скасування"
 	msgNoSession = "Сесію не знайдено. Почніть спочатку командою /new"
 	msgInternal  = "Сталася внутрішня помилка. Спробуйте пізніше"
+	msgBusy      = "Сервіс тимчасово перевантажений. Спробуйте пізніше"
 	msgRevoked   = "Секрет відкликано та видалено"
 	msgChooseTTL = "Оберіть, скільки часу секрет буде доступний:"
+	// #nosec G101 -- хибне спрацювання (реєстр SAST-01): це текст підказки користувачу, а не облікові дані.
 	msgAskSecret = "Надішліть текст секрету (до 4096 символів). Для скасування — /cancel"
 	msgAskCustom = "Введіть час життя секрету: від 1 хвилини до 24 годин (1440 хв). Наприклад 90, 30m або 2h. Для скасування — /cancel"
 	msgHelp      = "Я передаю секрети одноразовим кодом.\n\n" +
@@ -103,8 +105,11 @@ func (g *Gateway) handleMessage(ctx context.Context, m *Message) {
 	case "/start", "/help":
 		g.send(ctx, chatID, msgHelp)
 	case "/new":
-		g.Svc.StartNew(uid)
-		g.sendTTLChoice(ctx, chatID)
+		if err = g.Svc.StartNew(uid); err != nil {
+			g.send(ctx, chatID, msgQuota())
+		} else {
+			g.sendTTLChoice(ctx, chatID)
+		}
 	case "/cancel":
 		if g.Svc.Cancel(uid) {
 			g.send(ctx, chatID, msgCancelled)
@@ -118,11 +123,24 @@ func (g *Gateway) handleMessage(ctx context.Context, m *Message) {
 	default:
 		g.send(ctx, chatID, msgHint)
 	}
-	name := cmd
-	if name == "" {
-		name = "text"
+	g.logCmd(logName(cmd), uid, start, err)
+}
+
+// logName повертає безпечну мітку команди для журналу: текст користувача туди не потрапляє
+// (інакше довга або керівна команда засмічує журнал).
+func logName(cmd string) string {
+	switch cmd {
+	case "":
+		return "text"
+	case "/start", "/help", "/new", "/get", "/revoke", "/cancel":
+		return cmd
+	default:
+		return "unknown"
 	}
-	g.logCmd(name, uid, start, err)
+}
+
+func msgQuota() string {
+	return fmt.Sprintf("Досягнуто ліміту активних секретів (%d). Дочекайтесь прочитання або видаліть зайві командою /revoke <код>", domain.MaxActiveSecretsPerUser)
 }
 
 func (g *Gateway) handleInput(ctx context.Context, m *Message, st service.State) {
@@ -147,6 +165,10 @@ func (g *Gateway) handleInput(ctx context.Context, m *Message, st service.State)
 			g.send(ctx, chatID, msgEmpty)
 		case errors.Is(err, domain.ErrInvalidState):
 			g.send(ctx, chatID, msgNoSession)
+		case errors.Is(err, domain.ErrQuotaExceeded):
+			g.send(ctx, chatID, msgQuota())
+		case errors.Is(err, domain.ErrStorageFull):
+			g.send(ctx, chatID, msgBusy)
 		default:
 			g.send(ctx, chatID, msgInternal)
 		}

@@ -29,6 +29,13 @@ const (
 	AttemptWindow     = 60 * time.Second
 	BlockDuration     = 10 * time.Minute
 
+	// Квоти (ЛР №11, DAST-05): захист від виснаження пам'яті.
+	MaxActiveSecretsPerUser = 20
+	MaxTotalSecrets         = 10_000 // межа, під яку виміряно NFR-08 (10 000 записів ≈ 164 МБ)
+
+	// SessionIdleTimeout — через скільки неактивності діалог створення скидається.
+	SessionIdleTimeout = 15 * time.Minute
+
 	// CodeMessageDeleteDelay — через скільки після прочитання видаляється повідомлення з кодом.
 	CodeMessageDeleteDelay = 60 * time.Second
 )
@@ -46,6 +53,8 @@ var (
 	ErrInvalidState       = errors.New("invalid dialog state")
 	ErrCodeCollision      = errors.New("code collision")
 	ErrDecrypt            = errors.New("decryption failed")
+	ErrQuotaExceeded      = errors.New("active secrets quota exceeded")
+	ErrStorageFull        = errors.New("storage capacity reached")
 )
 
 // Record — запис у сховищі. Відкритого тексту та коду тут немає.

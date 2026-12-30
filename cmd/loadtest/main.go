@@ -143,7 +143,10 @@ func runService(workers int, dur time.Duration, runes int, res *Result) []sample
 			var local []sample
 			var lcodes []string
 			for i := 0; time.Now().Before(deadline); i++ {
-				svc.StartNew(uid)
+				if err := svc.StartNew(uid); err != nil {
+					atomic.AddInt64(&errs, 1)
+					continue
+				}
 				if err := svc.SelectTTL(uid, time.Hour); err != nil {
 					atomic.AddInt64(&errs, 1)
 					continue
@@ -414,7 +417,10 @@ func main() {
 	b, _ := json.MarshalIndent(res, "", "  ")
 	fmt.Println(string(b))
 	if *out != "" {
-		_ = os.WriteFile(*out, b, 0o644)
+		if err := os.WriteFile(*out, b, 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, "не вдалося записати підсумок:", err)
+			os.Exit(2)
+		}
 	}
 	if *raw != "" {
 		f, err := os.Create(*raw)
@@ -425,7 +431,14 @@ func main() {
 				_ = w.Write([]string{s.op, strconv.FormatInt(s.d.Nanoseconds(), 10)})
 			}
 			w.Flush()
-			f.Close()
+			werr := w.Error()
+			if cerr := f.Close(); werr == nil {
+				werr = cerr
+			}
+			if werr != nil {
+				fmt.Fprintln(os.Stderr, "не вдалося записати сирі виміри:", werr)
+				os.Exit(2)
+			}
 		}
 	}
 	if !res.Passed {

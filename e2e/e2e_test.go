@@ -306,3 +306,18 @@ func TestE2E04b_ExactLimitAccepted(t *testing.T) {
 		t.Fatalf("4096-char secret must round-trip unchanged: %v", err)
 	}
 }
+
+// E2E-08 (ЛР №11, DAST-05): 21-й активний секрет одного користувача відхиляється через зовнішній інтерфейс.
+func TestE2E08_QuotaRefusesTwentyFirstSecret(t *testing.T) {
+	b := startBot(t)
+	for i := 0; i < 20; i++ {
+		if code := b.createSecret(t, "ttl:3600", "s"); len(code) != 20 {
+			t.Fatalf("secret %d: code %q", i, code)
+		}
+	}
+	b.fg.Say(sender, "/new")
+	m, err := b.fg.Next(sender, 5*time.Second)
+	if err != nil || m.HasKeyboard || !strings.Contains(m.Text, "ліміту") {
+		t.Fatalf("expected quota refusal without keyboard, got %+v %v", m, err)
+	}
+}

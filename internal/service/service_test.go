@@ -51,7 +51,7 @@ func newEnv(t *testing.T) *env {
 // create проходить весь діалог /new -> TTL -> текст.
 func (e *env) create(t *testing.T, user int64, ttl time.Duration, text string) Created {
 	t.Helper()
-	e.svc.StartNew(user)
+	mustStart(t, e.svc, user)
 	if err := e.svc.SelectTTL(user, ttl); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestFSMHappyPath(t *testing.T) {
 	if e.svc.State(1) != StateIdle {
 		t.Fatal("initial state must be idle")
 	}
-	e.svc.StartNew(1)
+	mustStart(t, e.svc, 1)
 	if e.svc.State(1) != StateChoosingTTL {
 		t.Fatal("want ChoosingTTL")
 	}
@@ -87,7 +87,7 @@ func TestFSMHappyPath(t *testing.T) {
 
 func TestFSMCustomTTLPath(t *testing.T) {
 	e := newEnv(t)
-	e.svc.StartNew(1)
+	mustStart(t, e.svc, 1)
 	if err := e.svc.AskCustomTTL(1); err != nil || e.svc.State(1) != StateAwaitingCustomTTL {
 		t.Fatalf("custom ttl step: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestFSMInvalidTransitions(t *testing.T) {
 	if _, err := e.svc.CreateSecret(1, 1, []byte("x")); err != domain.ErrInvalidState {
 		t.Fatal("create without dialog")
 	}
-	e.svc.StartNew(1)
+	mustStart(t, e.svc, 1)
 	if _, err := e.svc.CreateSecret(1, 1, []byte("x")); err != domain.ErrInvalidState {
 		t.Fatal("create before ttl chosen")
 	}
@@ -132,7 +132,7 @@ func TestFSMInvalidTransitions(t *testing.T) {
 
 func TestCancelClearsDraftAndNothingStored(t *testing.T) {
 	e := newEnv(t)
-	e.svc.StartNew(1)
+	mustStart(t, e.svc, 1)
 	_ = e.svc.SelectTTL(1, time.Hour)
 	if !e.svc.Cancel(1) {
 		t.Fatal("cancel must report an active session")
@@ -147,7 +147,7 @@ func TestCancelClearsDraftAndNothingStored(t *testing.T) {
 
 func TestSessionsAreIsolatedPerUser(t *testing.T) {
 	e := newEnv(t)
-	e.svc.StartNew(1)
+	mustStart(t, e.svc, 1)
 	if e.svc.State(2) != StateIdle {
 		t.Fatal("sessions must not leak between users")
 	}
@@ -187,7 +187,7 @@ func TestSecretLengthBoundaries(t *testing.T) {
 		{"whitespace only", "   \n\t", domain.ErrEmptySecret},
 	}
 	for _, c := range cases {
-		e.svc.StartNew(1)
+		mustStart(t, e.svc, 1)
 		_ = e.svc.SelectTTL(1, time.Hour)
 		_, err := e.svc.CreateSecret(1, 1, []byte(c.text))
 		if err != c.err {
@@ -198,7 +198,7 @@ func TestSecretLengthBoundaries(t *testing.T) {
 
 func TestTooLongKeepsSessionAndStoresNothing(t *testing.T) {
 	e := newEnv(t)
-	e.svc.StartNew(1)
+	mustStart(t, e.svc, 1)
 	_ = e.svc.SelectTTL(1, time.Hour)
 	_, _ = e.svc.CreateSecret(1, 1, []byte(strings.Repeat("a", 4300)))
 	if e.repo.Len() != 0 || e.svc.State(1) != StateAwaitingSecret {
@@ -246,7 +246,7 @@ func TestStoredRecordHasNoPlaintextAndNoCode(t *testing.T) {
 
 func TestCreateWipesPlaintextBuffer(t *testing.T) {
 	e := newEnv(t)
-	e.svc.StartNew(1)
+	mustStart(t, e.svc, 1)
 	_ = e.svc.SelectTTL(1, time.Hour)
 	buf := []byte(payload)
 	if _, err := e.svc.CreateSecret(1, 1, buf); err != nil {
@@ -321,7 +321,7 @@ func TestCodesBoundToSenderAndUnique(t *testing.T) {
 	seen := map[string]bool{}
 	tags := map[string]int64{}
 	for i := 0; i < 300; i++ {
-		sender := int64(100 + i%7)
+		sender := int64(100 + i%15) // 15 відправників × 20 = 300: у межах квоти
 		c := e.create(t, sender, time.Hour, "s")
 		if seen[c.Code] {
 			t.Fatal("same code issued for two different secrets")
@@ -356,10 +356,10 @@ func TestCollisionIsRetriedWithNewCode(t *testing.T) {
 	repo := storage.New()
 	svc := New(stub, repo, ratelimit.New(), nil)
 
-	svc.StartNew(1)
+	mustStart(t, svc, 1)
 	_ = svc.SelectTTL(1, time.Hour)
 	c1, _ := svc.CreateSecret(1, 1, []byte("first"))
-	svc.StartNew(2)
+	mustStart(t, svc, 2)
 	_ = svc.SelectTTL(2, time.Hour)
 	c2, err := svc.CreateSecret(2, 2, []byte("second")) // генератор знову дає AAAA… -> колізія -> ретрай
 	if err != nil {
@@ -379,7 +379,7 @@ func TestCollisionGivesUpAfterRetries(t *testing.T) {
 	stub := &stubCrypto{codes: []string{"AAAAAAAAAAAAAAAAAAAA"}}
 	svc := New(stub, storage.New(), ratelimit.New(), nil)
 	for u := int64(1); u <= 2; u++ {
-		svc.StartNew(u)
+		mustStart(t, svc, u)
 		_ = svc.SelectTTL(u, time.Hour)
 	}
 	if _, err := svc.CreateSecret(1, 1, []byte("a")); err != nil {
@@ -509,7 +509,7 @@ func TestOperationsUnder50msWith50Goroutines(t *testing.T) {
 		go func(uid int64) {
 			defer wg.Done()
 			for i := 0; i < 20; i++ {
-				e.svc.StartNew(uid)
+				mustStart(t, e.svc, uid)
 				_ = e.svc.SelectTTL(uid, time.Hour)
 				st := time.Now()
 				c, err := e.svc.CreateSecret(uid, uid, []byte(strings.Repeat("я", 1000)))
@@ -554,10 +554,18 @@ func BenchmarkCreateAndReveal(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		uid := int64(1)
 		for pb.Next() {
-			svc.StartNew(uid)
+			_ = svc.StartNew(uid)
 			_ = svc.SelectTTL(uid, time.Hour)
 			c, _ := svc.CreateSecret(uid, uid, append([]byte(nil), text...))
 			_, _ = svc.Reveal(uid+1, c.Code)
 		}
 	})
+}
+
+// mustStart починає діалог і фіксує помилку, а не ігнорує її (безпечно викликати з горутин).
+func mustStart(t *testing.T, s *Service, uid int64) {
+	t.Helper()
+	if err := s.StartNew(uid); err != nil {
+		t.Errorf("StartNew(%d): %v", uid, err)
+	}
 }
