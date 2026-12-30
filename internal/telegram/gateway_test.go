@@ -39,11 +39,28 @@ type fakeAPI struct {
 	sent    []sent
 	deleted []deleted
 	answers int
+	failAll bool // імітує збій відправки
+}
+
+// validHTML імітує сувору перевірку Telegram: дозволені лише <code> і </code>.
+func validHTML(t string) bool {
+	for i := 0; i < len(t); i++ {
+		if t[i] == '<' && !strings.HasPrefix(t[i:], "<code>") && !strings.HasPrefix(t[i:], "</code>") {
+			return false
+		}
+	}
+	return true
 }
 
 func (f *fakeAPI) SendMessage(_ context.Context, chatID int64, text string, o SendOptions) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failAll {
+		return 0, &APIError{Code: 500, Description: "boom"}
+	}
+	if o.ParseMode == "HTML" && !validHTML(text) {
+		return 0, &APIError{Code: 400, Description: "can't parse entities"}
+	}
 	f.nextID++
 	f.sent = append(f.sent, sent{chatID, text, o, f.nextID})
 	return f.nextID, nil
@@ -180,14 +197,14 @@ func TestE2ECreateAndRevealOnce(t *testing.T) {
 	if !strings.Contains(h.api.last(sender), "прочитано") {
 		t.Fatalf("sender must be notified: %s", h.api.last(sender))
 	}
-	if len(h.timers) != 2 || h.timers[1].d != 60*time.Second {
-		t.Fatalf("code message deletion must be scheduled in 60s: %+v", h.timers)
+	if len(h.timers) != 2 || h.timers[0].d != 60*time.Second || h.timers[1].d != 60*time.Second {
+		t.Fatalf("two deletions must be scheduled in 60s: %+v", h.timers)
 	}
-	h.timers[0].f()
+	h.timers[0].f() // секрет у отримувача
 	if got := h.api.deleted[len(h.api.deleted)-1]; got.ChatID != receiver {
 		t.Fatalf("secret must be deleted from receiver chat: %+v", got)
 	}
-	h.timers[1].f()
+	h.timers[1].f() // повідомлення з кодом у відправника
 	if got := h.api.deleted[len(h.api.deleted)-1]; got != (deleted{sender, codeMsg.ID}) {
 		t.Fatalf("code message not deleted: %+v", got)
 	}
@@ -342,7 +359,7 @@ func TestRevokeFlow(t *testing.T) {
 	code, _ := h.createSecret(fixtureSecret)
 
 	h.say(attacker, "/revoke "+code)
-	if h.api.last(attacker) != msgUnauthorize || h.repo.Len() != 1 {
+	if h.api.last(attacker) != msgNotFound || h.repo.Len() != 1 {
 		t.Fatal("stranger must not revoke")
 	}
 	h.say(sender, "/revoke "+code)
@@ -428,5 +445,29 @@ func TestHelpAndUnknown(t *testing.T) {
 	h.say(sender, "/unknown")
 	if h.api.last(sender) != msgHint {
 		t.Fatal("hint expected")
+	}
+}
+
+// Регресія: повідомлення з кодом має бути валідним HTML (раніше <код> ламав відправку).
+func TestCodeMessageIsValidHTMLAndDelivered(t *testing.T) {
+	h := newHarness(t)
+	code, _ := h.createSecret(fixtureSecret)
+	if len(code) != domain.CodeLen {
+		t.Fatal("code message was not delivered to the sender")
+	}
+	if strings.Contains(h.logs.String(), "failed to send code message") {
+		t.Fatalf("unexpected send failure:\n%s", h.logs.String())
+	}
+}
+
+// Якщо код не вдалося доставити взагалі — секрет не лишається «осиротілим» у пам'яті.
+func TestSecretDiscardedWhenCodeCannotBeDelivered(t *testing.T) {
+	h := newHarness(t)
+	h.say(sender, "/new")
+	h.press(sender, "ttl:3600")
+	h.api.failAll = true
+	h.say(sender, fixtureSecret)
+	if h.repo.Len() != 0 {
+		t.Fatal("undeliverable secret must be removed from storage")
 	}
 }

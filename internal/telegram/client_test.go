@@ -205,3 +205,156 @@ func TestAPIErrorIsTyped(t *testing.T) {
 		t.Fatalf("%#v", err)
 	}
 }
+
+// NFR-06 / THR-07: обрив TCP-з'єднання без HTTP-відповіді. Поллер має пережити його
+// (пауза за backoff) і продовжити роботу, а текст помилки не містить токена.
+func TestPollerSurvivesConnectionReset(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		if n == 1 {
+			conn, _, _ := w.(http.Hijacker).Hijack()
+			conn.Close() // обрив без відповіді
+			return
+		}
+		okUpdates(1)(w)
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var sleeps []time.Duration
+	var got []int64
+	p := &Poller{
+		Client:  NewClient(testToken, srv.URL),
+		Handler: func(_ context.Context, u Update) { got = append(got, u.UpdateID); cancel() },
+		Sleep:   func(_ context.Context, d time.Duration) { sleeps = append(sleeps, d) },
+	}
+	p.Run(ctx)
+	if len(sleeps) != 1 || sleeps[0] != time.Second {
+		t.Fatalf("expected one 1s backoff after reset, got %v", sleeps)
+	}
+	if len(got) != 1 || got[0] != 1 {
+		t.Fatalf("polling must resume after reset, handled %v", got)
+	}
+}
+
+func TestAnswerCallbackAndSetMyCommands(t *testing.T) {
+	m := &mockTelegram{}
+	srv := httptest.NewServer(m)
+	defer srv.Close()
+	c := NewClient(testToken, srv.URL)
+	m.responses = []func(http.ResponseWriter){
+		func(w http.ResponseWriter) { _, _ = w.Write([]byte(`{"ok":true,"result":true}`)) },
+		func(w http.ResponseWriter) { _, _ = w.Write([]byte(`{"ok":true,"result":true}`)) },
+	}
+	if err := c.AnswerCallbackQuery(context.Background(), "cb1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetMyCommands(context.Background(), []BotCommand{{Command: "new", Description: "x"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(m.paths[0], "/answerCallbackQuery") || !strings.HasSuffix(m.paths[1], "/setMyCommands") {
+		t.Fatalf("paths %v", m.paths)
+	}
+}
+
+func TestSendMessageReturnsAPIError(t *testing.T) {
+	m := &mockTelegram{responses: []func(http.ResponseWriter){func(w http.ResponseWriter) {
+		w.WriteHeader(400)
+		_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: can't parse entities"}`))
+	}}}
+	srv := httptest.NewServer(m)
+	defer srv.Close()
+	_, err := NewClient(testToken, srv.URL).SendMessage(context.Background(), 1, "<код>", SendOptions{ParseMode: "HTML"})
+	ae, ok := err.(*APIError)
+	if !ok || ae.Code != 400 {
+		t.Fatalf("%#v", err)
+	}
+}
+
+// NFR-06: справжня пауза між повторами і її переривання скасуванням контексту.
+func TestDefaultSleepWaitsAndHonoursCancel(t *testing.T) {
+	st := time.Now()
+	defaultSleep(context.Background(), 30*time.Millisecond)
+	if time.Since(st) < 30*time.Millisecond {
+		t.Fatal("sleep returned too early")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	st = time.Now()
+	defaultSleep(ctx, 5*time.Second)
+	if time.Since(st) > time.Second {
+		t.Fatal("cancelled sleep must return immediately")
+	}
+}
+
+// Проксі/сервер може відповісти не JSON (наприклад, HTML 502). Клієнт не панікує
+// й повертає типізовану помилку, у якій немає токена.
+func TestNonJSONResponseBecomesAPIError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(502)
+		_, _ = w.Write([]byte("<html>Bad Gateway</html>"))
+	}))
+	defer srv.Close()
+	_, err := NewClient(testToken, srv.URL).GetUpdates(context.Background(), 0, 0)
+	ae, ok := err.(*APIError)
+	if !ok || ae.Code != 502 {
+		t.Fatalf("%#v", err)
+	}
+	if strings.Contains(ae.Error(), testToken) {
+		t.Fatal("token leaked")
+	}
+}
+
+// NFR-06: механізм клієнтського тайм-ауту справді обриває повільну відповідь.
+// Значення 35 с перевіряється окремо (TestClientTimeoutsMatchSpec); тут тайм-аут скорочено,
+// щоб не чекати 35 с.
+func TestClientTimeoutAbortsSlowServer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(2 * time.Second):
+		case <-r.Context().Done():
+		}
+		okUpdates(1)(w)
+	}))
+	defer srv.Close()
+	c := NewClient(testToken, srv.URL)
+	c.http.Timeout = 100 * time.Millisecond
+	st := time.Now()
+	_, err := c.GetUpdates(context.Background(), 0, 30)
+	if err == nil {
+		t.Fatal("slow server must produce a timeout error")
+	}
+	if time.Since(st) > time.Second {
+		t.Fatalf("timeout not enforced, waited %v", time.Since(st))
+	}
+	if strings.Contains(err.Error(), testToken) {
+		t.Fatal("token leaked in timeout error")
+	}
+}
+
+// NFR-06: клієнтський тайм-аут справді обриває повільний запит (значення 35 с перевіряє
+// TestClientTimeoutsMatchSpec; тут механізм перевіряється в масштабі 50 мс), а помилка не містить токена.
+func TestClientTimeoutIsEnforced(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+	}))
+	defer srv.Close()
+	c := NewClient(testToken, srv.URL)
+	c.http.Timeout = 50 * time.Millisecond
+	st := time.Now()
+	_, err := c.GetUpdates(context.Background(), 0, 30)
+	if err == nil {
+		t.Fatal("slow server must produce a timeout error")
+	}
+	if el := time.Since(st); el > 250*time.Millisecond {
+		t.Fatalf("timeout not enforced: waited %v", el)
+	}
+	if strings.Contains(err.Error(), testToken) {
+		t.Fatal("token leaked in timeout error")
+	}
+}

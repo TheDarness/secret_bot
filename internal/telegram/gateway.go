@@ -17,22 +17,21 @@ import (
 
 // Тексти повідомлень. Для всіх «не знайдено / прострочено / вже прочитано» — один і той самий текст.
 const (
-	msgNotFound    = "Помилка: секрет не знайдено або термін його дії вичерпано"
-	msgBlocked     = "Забагато невдалих спроб. Доступ заблоковано на 10 хвилин"
-	msgBadCode     = "Помилка: код має містити рівно 20 символів (латиниця та цифри)"
-	msgTooLong     = "Помилка: довжина секрету перевищує ліміт (максимум 4096 символів). Скоротіть текст або надішліть /cancel для скасування"
-	msgEmpty       = "Помилка: секрет не може бути порожнім. Надішліть текст або /cancel"
-	msgBadTTL      = "Помилка: час життя має бути від 1 хвилини до 24 годин (1440 хв). Введіть число хвилин, наприклад 90, або у форматі 30m / 2h. Або /cancel"
-	msgCancelled   = "Створення секрету скасовано"
-	msgNothing     = "Немає активної операції для скасування"
-	msgNoSession   = "Сесію не знайдено. Почніть спочатку командою /new"
-	msgInternal    = "Сталася внутрішня помилка. Спробуйте пізніше"
-	msgUnauthorize = "Помилка: відкликати секрет може лише його автор"
-	msgRevoked     = "Секрет відкликано та видалено"
-	msgChooseTTL   = "Оберіть, скільки часу секрет буде доступний:"
-	msgAskSecret   = "Надішліть текст секрету (до 4096 символів). Для скасування — /cancel"
-	msgAskCustom   = "Введіть час життя секрету: від 1 хвилини до 24 годин (1440 хв). Наприклад 90, 30m або 2h. Для скасування — /cancel"
-	msgHelp        = "Я передаю секрети одноразовим кодом.\n\n" +
+	msgNotFound  = "Помилка: секрет не знайдено або термін його дії вичерпано"
+	msgBlocked   = "Забагато невдалих спроб. Доступ заблоковано на 10 хвилин"
+	msgBadCode   = "Помилка: код має містити рівно 20 символів (латиниця та цифри)"
+	msgTooLong   = "Помилка: довжина секрету перевищує ліміт (максимум 4096 символів). Скоротіть текст або надішліть /cancel для скасування"
+	msgEmpty     = "Помилка: секрет не може бути порожнім. Надішліть текст або /cancel"
+	msgBadTTL    = "Помилка: час життя має бути від 1 хвилини до 24 годин (1440 хв). Введіть число хвилин, наприклад 90, або у форматі 30m / 2h. Або /cancel"
+	msgCancelled = "Створення секрету скасовано"
+	msgNothing   = "Немає активної операції для скасування"
+	msgNoSession = "Сесію не знайдено. Почніть спочатку командою /new"
+	msgInternal  = "Сталася внутрішня помилка. Спробуйте пізніше"
+	msgRevoked   = "Секрет відкликано та видалено"
+	msgChooseTTL = "Оберіть, скільки часу секрет буде доступний:"
+	msgAskSecret = "Надішліть текст секрету (до 4096 символів). Для скасування — /cancel"
+	msgAskCustom = "Введіть час життя секрету: від 1 хвилини до 24 годин (1440 хв). Наприклад 90, 30m або 2h. Для скасування — /cancel"
+	msgHelp      = "Я передаю секрети одноразовим кодом.\n\n" +
 		"/new — створити секрет\n" +
 		"/get <код> — показати секрет за кодом (лише один раз)\n" +
 		"/revoke <код> — видалити свій непрочитаний секрет\n" +
@@ -156,12 +155,19 @@ func (g *Gateway) handleInput(ctx context.Context, m *Message, st service.State)
 	// Бот може видаляти повідомлення: прибираємо повідомлення з відкритим секретом.
 	_ = g.API.DeleteMessage(ctx, chatID, m.MessageID)
 
-	text := fmt.Sprintf("Секрет збережено. Одноразовий код:\n\n<code>%s</code>\n\nДійсний до %s (UTC). Передайте код отримувачу — він зможе прочитати секрет лише один раз командою /get &lt;код&gt;. "+
-		"Скасувати до прочитання: /revoke &lt;код&gt;.",
-		created.Code, created.ExpiresAt.UTC().Format("02.01.2006 15:04"))
-	msgID, err := g.API.SendMessage(ctx, chatID, text, SendOptions{ParseMode: "HTML"})
+	exp := created.ExpiresAt.UTC().Format("02.01.2006 15:04")
+	html := fmt.Sprintf("Секрет збережено. Одноразовий код:\n\n<code>%s</code>\n\nДійсний до %s (UTC). Передайте код отримувачу — він зможе прочитати секрет лише один раз командою /get &lt;код&gt;. "+
+		"Скасувати до прочитання: /revoke &lt;код&gt;.", created.Code, exp)
+	msgID, err := g.API.SendMessage(ctx, chatID, html, SendOptions{ParseMode: "HTML"})
 	if err != nil {
-		g.Log.Warn("failed to send code message", "user_id", logsafe.MaskUserID(uid))
+		g.Log.Warn("failed to send code message, retrying as plain text", "user_id", logsafe.MaskUserID(uid), "error", err.Error())
+		plain := fmt.Sprintf("Секрет збережено. Одноразовий код:\n\n%s\n\nДійсний до %s (UTC). Отримувач читає командою /get <код>, скасувати — /revoke <код>.", created.Code, exp)
+		msgID, err = g.API.SendMessage(ctx, chatID, plain, SendOptions{})
+	}
+	if err != nil {
+		g.Log.Warn("failed to deliver code, secret discarded", "user_id", logsafe.MaskUserID(uid), "error", err.Error())
+		_, _ = g.Svc.Revoke(uid, created.Code)
+		g.send(ctx, chatID, "Не вдалося надіслати код. Секрет не збережено — спробуйте ще раз: /new")
 		return
 	}
 	if !g.Svc.AttachCodeMessage(created.Code, msgID) {
@@ -303,9 +309,9 @@ func userMessage(err error) string {
 		return msgBlocked
 	case errors.Is(err, domain.ErrInvalidCode):
 		return msgBadCode
-	case errors.Is(err, domain.ErrUnauthorizedRevoke):
-		return msgUnauthorize
-	case errors.Is(err, domain.ErrSecretNotFound), errors.Is(err, domain.ErrTTLAlreadyExpired):
+	case errors.Is(err, domain.ErrUnauthorizedRevoke),
+		errors.Is(err, domain.ErrSecretNotFound),
+		errors.Is(err, domain.ErrTTLAlreadyExpired):
 		return msgNotFound
 	default:
 		return msgInternal

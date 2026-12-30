@@ -1,0 +1,18 @@
+### MUT-1: межа довжини 4096 -> '>=' (відхиляє рівно 4096 символів)
+197c197
+< 	if utf8.RuneCount(secret) > domain.MaxSecretRunes {
+---
+> 	if utf8.RuneCount(secret) >= domain.MaxSecretRunes {
+--- FAIL: TestNFR07_FourThousandAndOne (0.00s)
+    requirements_test.go:60: 4096 символів мають прийматися: secret text too long
+--- FAIL: TestNFR08_MaxRecordSizeAndMemoryFor10kRecords (0.00s)
+    requirements_test.go:88: record 0: secret text too long
+--- FAIL: TestSecretLengthBoundaries (0.00s)
+    service_test.go:194: 4096 latin: got secret text too long want <nil>
+    service_test.go:194: 4096 cyrillic (8192 bytes): got secret text too long want <nil>
+    service_test.go:194: 4096 emoji (16384 bytes): got secret text too long want <nil>
+FAIL
+FAIL	secretbot/internal/service	0.017s
+ok  	secretbot/internal/telegram	0.039s
+FAIL
+restored: identical to original

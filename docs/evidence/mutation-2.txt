@@ -1,0 +1,26 @@
+### MUT-2: rate limit off-by-one: '>= maxFails' -> '> maxFails'
+74c74
+< 	if s.fails >= l.maxFails {
+---
+> 	if s.fails > l.maxFails {
+--- FAIL: TestDefaultLimiterMatchesNFR03 (0.00s)
+--- FAIL: TestBlocksAfterFiveFailures (0.00s)
+--- FAIL: TestUsersAreIndependent (0.00s)
+--- FAIL: TestCleanup (0.00s)
+FAIL
+FAIL	secretbot/internal/ratelimit	0.001s
+--- FAIL: TestRevokeMalformedCodeCountsAsFailure (0.00s)
+--- FAIL: TestBruteForceIsBlockedAfterFiveFailures (0.00s)
+--- FAIL: TestMalformedCodesCountAsFailures (0.00s)
+--- FAIL: TestRevokeProbingIsRateLimited (0.00s)
+FAIL
+FAIL	secretbot/internal/service	0.409s
+--- FAIL: TestBruteForceBlockedAndSecretSurvives (0.00s)
+FAIL
+FAIL	secretbot/internal/telegram	0.037s
+FAIL
+--- FAIL: TestE2E03_BruteForceIsBlocked (0.01s)
+FAIL
+FAIL	secretbot/e2e	0.450s
+FAIL
+restored: identical to original
