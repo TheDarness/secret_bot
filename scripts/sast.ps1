@@ -7,6 +7,7 @@ param(
     [switch]$Tests     # додатково сканувати *_test.go (розширений обсяг)
 )
 . "$PSScriptRoot\common.ps1"
+$ErrorActionPreference = 'Continue'
 Assert-Go
 $sec = Join-Path $Out 'security'
 New-Item -ItemType Directory -Force -Path $sec | Out-Null

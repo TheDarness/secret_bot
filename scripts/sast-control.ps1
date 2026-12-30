@@ -2,6 +2,7 @@
 # Доводить, що gosec у цьому середовищі здатний знаходити проблеми (потрібно для висновку «нуль знахідок»).
 # Звіт: out/security/sast-control.json. Код 0 — спрацювали G404, G204 і G306; 1 — ні.
 . "$PSScriptRoot\common.ps1"
+$ErrorActionPreference = 'Continue'
 Assert-Go
 if (-not (Get-Command gosec -ErrorAction SilentlyContinue)) { Write-Host 'gosec не знайдено'; exit 2 }
 $sec = Join-Path $Out 'security'

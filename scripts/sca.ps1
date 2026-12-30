@@ -2,6 +2,7 @@
 # Звіт: out/security/sca-<Label>.txt. Код 0 — вразливостей немає; 3 — є; 2 — немає інструмента або бази.
 param([string]$Label = 'run')
 . "$PSScriptRoot\common.ps1"
+$ErrorActionPreference = 'Continue'
 Assert-Go
 if (-not (Get-Command govulncheck -ErrorAction SilentlyContinue)) {
     Write-Host 'govulncheck не знайдено. Встановлення: go install golang.org/x/vuln/cmd/govulncheck@latest'

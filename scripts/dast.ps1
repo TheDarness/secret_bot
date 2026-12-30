@@ -3,6 +3,7 @@
 # Звіт: out/security/dast-<Label>.json. Код 0 — немає невдалих сценаріїв і охоплено всі «маршрути».
 param([string]$Label = 'run', [string]$Only = '')
 . "$PSScriptRoot\common.ps1"
+$ErrorActionPreference = 'Continue'
 Assert-Go
 $sec = Join-Path $Out 'security'
 $bin = Join-Path $sec 'bin'
