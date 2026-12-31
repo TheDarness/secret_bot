@@ -1,0 +1,45 @@
+# Навантажувальний експеримент NFR-05: лише ручний запуск, лише локальна ціль (SecretService у процесі runner).
+# Не навантажує GHCR, Telegram чи хостинг. Висновок стосується умов shared runner.
+name: Load (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      workers:
+        description: "Віртуальних користувачів (1–50)"
+        default: "50"
+        type: string
+      duration:
+        description: "Тривалість одного виміру, с (1–30)"
+        default: "10"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  load:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      WORKERS: ${{ inputs.workers }}
+      DURATION: ${{ inputs.duration }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.25"
+          cache: false
+      - run: bash scripts/ci/load.sh
+      - name: Результати вимірів
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: load-results
+          path: |
+            out/load-*.json
+            out/load-*.csv
+          retention-days: 14
+          if-no-files-found: warn

@@ -81,7 +81,10 @@ type bot struct {
 
 // startBot піднімає окремий процес бота з порожнім робочим каталогом (без .env)
 // й чекає готовності з обмеженням у 15 с — без довільних пауз.
-func startBot(t *testing.T) *bot {
+func startBot(t *testing.T) *bot { return startBotEnv(t) }
+
+// startBotEnv — як startBot, але з додатковими змінними середовища (наприклад, HEALTH_FILE).
+func startBotEnv(t *testing.T, extra ...string) *bot {
 	t.Helper()
 	kb := make([]byte, 32)
 	_, _ = rand.Read(kb)
@@ -89,6 +92,7 @@ func startBot(t *testing.T) *bot {
 	b.cmd = exec.Command(botBinary)
 	b.cmd.Dir = t.TempDir()
 	b.cmd.Env = append(os.Environ(), "BOT_TOKEN="+fakeToken, "MASTER_SECRET_KEY="+b.key, "TELEGRAM_API_URL="+b.fg.URL())
+	b.cmd.Env = append(b.cmd.Env, extra...)
 	b.cmd.Stdout, b.cmd.Stderr = b.logs, b.logs
 	if err := b.cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -319,5 +323,119 @@ func TestE2E08_QuotaRefusesTwentyFirstSecret(t *testing.T) {
 	m, err := b.fg.Next(sender, 5*time.Second)
 	if err != nil || m.HasKeyboard || !strings.Contains(m.Text, "ліміту") {
 		t.Fatalf("expected quota refusal without keyboard, got %+v %v", m, err)
+	}
+}
+
+// ---- ЛР №12: версія, готовність, самоперевірка ----
+
+// E2E-09: «bot -version» друкує commit, підставлений під час складання (-ldflags), і не потребує конфігурації.
+func TestE2E09_VersionFlagShowsInjectedCommit(t *testing.T) {
+	dir := t.TempDir()
+	name := "bot-versioned"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	bin := filepath.Join(dir, name)
+	build := exec.Command("go", "build", "-ldflags",
+		"-X secretbot/internal/version.Version=9.9.9 -X secretbot/internal/version.Commit=e2ecommit123abc -X secretbot/internal/version.BuildTime=2026-12-01T10:00:00Z",
+		"-o", bin, "./cmd/bot")
+	build.Dir = repoRoot()
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	cmd := exec.Command(bin, "-version")
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "SYSTEMROOT=" + os.Getenv("SYSTEMROOT")} // без BOT_TOKEN і ключа
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("-version must succeed without configuration: %v\n%s", err, out)
+	}
+	for _, want := range []string{"version=9.9.9", "commit=e2ecommit123abc", "built=2026-12-01T10:00:00Z"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("%q missing in %q", want, out)
+		}
+	}
+	// Звичайний бот без ldflags не вдає, що знає commit: значення за замовчуванням.
+	plain, _ := exec.Command(botBinary, "-version").CombinedOutput()
+	if strings.Contains(string(plain), "e2ecommit123abc") {
+		t.Fatal("version leaked between builds")
+	}
+}
+
+func healthcheck(t *testing.T, healthFile string) (int, string) {
+	t.Helper()
+	cmd := exec.Command(botBinary, "-healthcheck")
+	cmd.Env = append(os.Environ(), "HEALTH_FILE="+healthFile, "HEALTH_MAX_AGE=2s")
+	out, err := cmd.CombinedOutput()
+	if ee, ok := err.(*exec.ExitError); ok {
+		return ee.ExitCode(), string(out)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return 0, string(out)
+}
+
+// E2E-10: готовність відображає стан залежності. Працює getUpdates — healthy; Telegram відмовляє — unhealthy;
+// без файлу стану — unhealthy (процес може бути, але нічого не підтверджено).
+func TestE2E10_HealthcheckReflectsTelegramAvailability(t *testing.T) {
+	hf := filepath.Join(t.TempDir(), "health")
+	if code, _ := healthcheck(t, hf); code == 0 {
+		t.Fatal("no health file must mean unhealthy")
+	}
+	b := startBotEnv(t, "HEALTH_FILE="+hf, "HEALTH_MAX_AGE=2s")
+
+	deadline := time.Now().Add(10 * time.Second)
+	healthy := false
+	for time.Now().Before(deadline) {
+		if code, _ := healthcheck(t, hf); code == 0 {
+			healthy = true
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if !healthy {
+		t.Fatalf("bot with a working Telegram must become healthy\nlogs:\n%s", b.logs.String())
+	}
+
+	// Telegram «падає»: усі getUpdates відповідають 500.
+	b.fg.SetFault("getUpdates", fakegram.Fault{Mode: "500", Count: 100000})
+	deadline = time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if code, out := healthcheck(t, hf); code != 0 {
+			if !strings.Contains(out, "unhealthy") {
+				t.Fatalf("unexpected healthcheck output: %q", out)
+			}
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	t.Fatal("bot must become unhealthy when Telegram stops answering")
+}
+
+// E2E-11: «bot -selftest» перевіряє токен і Bot API, не друкує токен; хибний токен — код ≠ 0.
+func TestE2E11_SelftestChecksTokenAndNeverPrintsIt(t *testing.T) {
+	fg := fakegram.New(fakeToken)
+	defer fg.Close()
+	kb := make([]byte, 32)
+	_, _ = rand.Read(kb)
+	run := func(token string) (int, string) {
+		cmd := exec.Command(botBinary, "-selftest")
+		cmd.Dir = t.TempDir()
+		cmd.Env = append(os.Environ(), "BOT_TOKEN="+token, "MASTER_SECRET_KEY="+hex.EncodeToString(kb), "TELEGRAM_API_URL="+fg.URL())
+		out, err := cmd.CombinedOutput()
+		if ee, ok := err.(*exec.ExitError); ok {
+			return ee.ExitCode(), string(out)
+		}
+		return 0, string(out)
+	}
+	if code, out := run(fakeToken); code != 0 || !strings.Contains(out, "selftest ok username=fakegram_bot") {
+		t.Fatalf("selftest with valid token: %d %q", code, out)
+	}
+	code, out := run("999999:WRONG_TOKEN_LEAKCHECK")
+	if code == 0 {
+		t.Fatalf("selftest with wrong token must fail: %q", out)
+	}
+	if strings.Contains(out, "WRONG_TOKEN_LEAKCHECK") || strings.Contains(out, fakeToken) {
+		t.Fatalf("selftest output leaks token: %q", out)
 	}
 }

@@ -312,6 +312,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Unlock()
 		writeJSON(w, 200, map[string]any{"ok": true, "result": map[string]any{"message_id": id, "chat": map[string]any{"id": body.ChatID}}})
+	case "getMe":
+		writeJSON(w, 200, map[string]any{"ok": true, "result": map[string]any{"id": 777000, "is_bot": true, "username": "fakegram_bot"}})
 	case "deleteMessage":
 		s.mu.Lock()
 		s.deleted = append(s.deleted, Deletion{body.ChatID, body.MessageID})

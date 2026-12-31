@@ -390,3 +390,43 @@ func TestHugeResponseBodyIsRejectedWithoutReadingItAll(t *testing.T) {
 		t.Fatalf("limit changed: %d", maxResponseBytes)
 	}
 }
+
+func TestGetMe(t *testing.T) {
+	m := &mockTelegram{responses: []func(http.ResponseWriter){func(w http.ResponseWriter) {
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"id":42,"is_bot":true,"username":"secret_test_bot"}}`))
+	}}}
+	srv := httptest.NewServer(m)
+	defer srv.Close()
+	me, err := NewClient(testToken, srv.URL).GetMe(context.Background())
+	if err != nil || me.ID != 42 || me.Username != "secret_test_bot" {
+		t.Fatalf("%+v %v", me, err)
+	}
+	if !strings.HasSuffix(m.paths[0], "/getMe") {
+		t.Fatal(m.paths[0])
+	}
+}
+
+// ЛР №12: сигнал готовності подається після кожного успішного getUpdates і не подається при помилці.
+func TestPollerSignalsSuccessOnlyOnSuccessfulPolls(t *testing.T) {
+	m := &mockTelegram{responses: []func(http.ResponseWriter){
+		func(w http.ResponseWriter) {
+			w.WriteHeader(500)
+			_, _ = w.Write([]byte(`{"ok":false,"error_code":500}`))
+		},
+		okUpdates(1),
+	}}
+	srv := httptest.NewServer(m)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	successes := 0
+	p := &Poller{
+		Client:    NewClient(testToken, srv.URL),
+		Handler:   func(context.Context, Update) { cancel() },
+		Sleep:     func(context.Context, time.Duration) {},
+		OnSuccess: func() { successes++ },
+	}
+	p.Run(ctx)
+	if successes != 1 {
+		t.Fatalf("OnSuccess called %d times, want exactly 1 (failed poll must not count)", successes)
+	}
+}

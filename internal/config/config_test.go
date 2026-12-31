@@ -70,19 +70,22 @@ func TestLoadDotEnvReportsInvalidVariableNameWithoutEchoingValue(t *testing.T) {
 	}
 }
 
-// ЛР №11, SECRET-01: приклад .env.example містить лише заглушки, які не є робочим ключем/токеном.
+// ЛР №11/№12, SECRET-01/02: приклади конфігурації містять лише заглушки, які не є робочим ключем/токеном.
 func TestEnvExampleContainsOnlyUnusablePlaceholders(t *testing.T) {
-	b, err := os.ReadFile("../../.env.example")
-	if err != nil {
-		t.Skip(".env.example not found")
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if ok && !strings.HasPrefix(k, "#") {
-			t.Setenv(k, v)
+	for _, path := range []string{"../../.env.example", "../../deploy/secretbot.env.example"} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Errorf("%s: %v", path, err)
+			continue
 		}
-	}
-	if _, err := FromEnv(); err == nil {
-		t.Fatal(".env.example values must NOT form a valid configuration (placeholders only)")
+		for _, line := range strings.Split(string(b), "\n") {
+			k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+			if ok && !strings.HasPrefix(k, "#") {
+				t.Setenv(k, v)
+			}
+		}
+		if _, err := FromEnv(); err == nil {
+			t.Errorf("%s: значення з прикладу НЕ мають утворювати чинну конфігурацію (лише заглушки)", path)
+		}
 	}
 }
