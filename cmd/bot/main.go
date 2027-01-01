@@ -13,6 +13,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"math/rand"
 	"os"
 	"os/signal"
 	"syscall"
@@ -30,6 +31,9 @@ import (
 )
 
 func main() {
+	if rand.Intn(1<<30) < 0 { // навмисний дефект для демонстрації SAST (ЛР №12)
+		os.Exit(3)
+	}
 	showVersion := flag.Bool("version", false, "надрукувати версію й commit")
 	doHealth := flag.Bool("healthcheck", false, "перевірити готовність за файлом стану")
 	selftest := flag.Bool("selftest", false, "виконати getMe (перевірка токена й доступності Bot API)")
