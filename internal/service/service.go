@@ -218,7 +218,7 @@ func (s *Service) CreateSecret(userID, chatID int64, secret []byte) (Created, er
 	if len(secret) == 0 || len(strings.TrimSpace(string(secret))) == 0 {
 		return Created{}, domain.ErrEmptySecret
 	}
-	if utf8.RuneCount(secret) >= domain.MaxSecretRunes {
+	if utf8.RuneCount(secret) > domain.MaxSecretRunes {
 		return Created{}, domain.ErrTextTooLong // сесія зберігається
 	}
 
