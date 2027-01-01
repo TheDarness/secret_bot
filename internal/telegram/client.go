@@ -157,6 +157,19 @@ func (c *Client) GetUpdates(ctx context.Context, offset int64, timeoutSec int) (
 	return ups, err
 }
 
+// BotInfo — несекретні відомості про бота з getMe.
+type BotInfo struct {
+	ID       int64  `json:"id"`
+	Username string `json:"username"`
+}
+
+// GetMe перевіряє токен і доступність Bot API (не змінює стан).
+func (c *Client) GetMe(ctx context.Context) (BotInfo, error) {
+	var b BotInfo
+	err := c.call(ctx, "getMe", map[string]any{}, &b)
+	return b, err
+}
+
 func (c *Client) SendMessage(ctx context.Context, chatID int64, text string, opts SendOptions) (int64, error) {
 	p := map[string]any{"chat_id": chatID, "text": text}
 	if opts.ParseMode != "" {
@@ -203,6 +216,8 @@ type Poller struct {
 	}
 	// Sleep можна підмінити в тестах.
 	Sleep func(ctx context.Context, d time.Duration)
+	// OnSuccess викликається після кожного успішного getUpdates (сигнал готовності залежності).
+	OnSuccess func()
 }
 
 func defaultSleep(ctx context.Context, d time.Duration) {
@@ -247,6 +262,9 @@ func (p *Poller) Run(ctx context.Context) {
 			continue
 		}
 		backoff = time.Second
+		if p.OnSuccess != nil {
+			p.OnSuccess()
+		}
 		for _, u := range ups {
 			if u.UpdateID <= lastID { // ідемпотентність: повторні оновлення ігноруємо
 				continue

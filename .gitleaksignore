@@ -1,1 +1,4 @@
-# Винятків немає: у ЛР №11 gitleaks не позначав жодного файла репозиторію.
+# Хибне спрацювання SECRET-01: .env.example містить лише заглушку (перевіряє TestEnvExampleContainsOnlyUnusablePlaceholders)
+.env.example:generic-api-key:4
+# Хибне спрацювання SECRET-02: deploy/secretbot.env.example — заглушки (той самий тест)
+deploy/secretbot.env.example:generic-api-key:3

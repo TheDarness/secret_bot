@@ -1,0 +1,22 @@
+digraph ci {
+  rankdir=LR; fontname="Helvetica"; node [shape=box, style="rounded,filled", fillcolor="#eef3ff", fontname="Helvetica", fontsize=11]; edge [fontname="Helvetica", fontsize=9];
+  subgraph cluster_ci { label="ci.yml: push / pull_request / manual (без секретів)"; style=dashed; color="#7a8aa8";
+    test   [label="test\nunit + integration + e2e\n(+ shellcheck, логіка deploy)"];
+    sast   [label="sast\ngosec + політика блокування"];
+    secrets[label="secrets\ngitleaks"];
+    sca    [label="sca\ngovulncheck"];
+    dast   [label="dast\nраннер сценаріїв безпеки"];
+    build  [label="image-build\ndocker build (один раз)\nartifact: tar + image ID", fillcolor="#fff4dd"];
+    verify [label="image-verify\ndocker load, звірка ID,\nsmoke у контейнері", fillcolor="#fff4dd"];
+    publish[label="publish\nGHCR, digest\nтільки push у main", fillcolor="#e6f6e6"];
+    test -> build; sast -> build; secrets -> build; sca -> build; dast -> build;
+    build -> verify [label="той самий образ\n(артефакт)"]; verify -> publish [label="лише main"];
+  }
+  subgraph cluster_deploy { label="deploy.yml: ручний запуск з main (environment production, secrets)"; style=dashed; color="#a87a7a";
+    vr [label="verify-release\ncommit у main,\nуспішний CI,\nlabel образу = commit", fillcolor="#fde8e8"];
+    dp [label="deploy\nssh → deploy.sh за digest\nhealthy + commit + selftest\nавтовідкат при невдачі", fillcolor="#fde8e8"];
+    vr -> dp;
+  }
+  publish -> vr [style=dotted, label="digest з release.json\n(вручну)"];
+  load [label="load.yml\nручне навантаження\n(локальна ціль)", fillcolor="#f0f0f0"];
+}

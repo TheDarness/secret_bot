@@ -1,0 +1,19 @@
+# Нічого зайвого в контексті складання: історія, секрети, результати запусків, тести й документація.
+.git
+.github
+.gitignore
+.gitleaksignore
+.env
+.env.*
+out/
+docs/
+scripts/
+security/
+deploy/
+e2e/
+**/*_test.go
+*.md
+*.zip
+*.docx
+Dockerfile
+.dockerignore

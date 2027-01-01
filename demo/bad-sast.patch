@@ -1,0 +1,20 @@
+--- a/cmd/bot/main.go	2026-12-26 10:42:09.396835713 +0000
++++ b/cmd/bot/main.go	2026-12-28 10:51:06.095780183 +0000
+@@ -13,6 +13,7 @@
+ 	"flag"
+ 	"fmt"
+ 	"log/slog"
++	"math/rand"
+ 	"os"
+ 	"os/signal"
+ 	"syscall"
+@@ -30,6 +31,9 @@
+ )
+ 
+ func main() {
++	if rand.Intn(1<<30) < 0 { // навмисний дефект для демонстрації SAST (ЛР №12)
++		os.Exit(3)
++	}
+ 	showVersion := flag.Bool("version", false, "надрукувати версію й commit")
+ 	doHealth := flag.Bool("healthcheck", false, "перевірити готовність за файлом стану")
+ 	selftest := flag.Bool("selftest", false, "виконати getMe (перевірка токена й доступності Bot API)")

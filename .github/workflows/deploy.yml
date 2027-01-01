@@ -1,0 +1,91 @@
+# Deployment: лише ручний запуск з main для ПЕРЕВІРЕНОГО образу за digest. Образ не збирається знову.
+# Спочатку verify-release: commit належить main, для нього є успішний CI, label образу збігається з commit.
+# Повернення до попереднього образу — той самий workflow із попереднім digest і commit.
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: "Digest образу з release.json (sha256:…)"
+        required: true
+        type: string
+      commit:
+        description: "Повний SHA commit, з якого зібрано образ (40 hex)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false # запущене розгортання не переривається
+
+jobs:
+  verify-release:
+    name: Чи дозволено розгортати цей образ
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+    env:
+      DIGEST: ${{ inputs.digest }}
+      COMMIT: ${{ inputs.commit }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Вхід у GHCR (читання)
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Перевірка випуску
+        run: |
+          REGISTRY_IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          export REGISTRY_IMAGE
+          bash scripts/ci/verify-release.sh
+
+  deploy:
+    name: Розгортання на deployment-host (self-hosted runner у WSL2)
+    needs: verify-release
+    # Лише цей job іде на власний runner; усі PR/push-перевірки — на hosted runner (ci.yml).
+    runs-on: [self-hosted, linux, secretbot-deploy]
+    timeout-minutes: 20
+    environment: production # обов'язкове схвалення власником перед запуском
+    permissions:
+      contents: read
+      packages: read
+    env:
+      DIGEST: ${{ inputs.digest }}
+      COMMIT: ${{ inputs.commit }}
+      GHCR_USER: ${{ github.actor }}
+      GHCR_TOKEN: ${{ github.token }} # лише читання пакетів, діє до кінця job
+      APP_DIR: /opt/secretbot
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Розгортання за digest
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "некоректний digest" >&2; exit 2; }
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "некоректний commit" >&2; exit 2; }
+          export IMAGE_REF="ghcr.io/${GITHUB_REPOSITORY,,}@$DIGEST" EXPECTED_COMMIT="$COMMIT"
+          install -m 644 deploy/compose.yml "$APP_DIR/compose.yml"
+          bash deploy/deploy.sh
+      - name: Докази розгортання (журнал хоста)
+        if: always()
+        run: |
+          mkdir -p out
+          { tail -n 40 "$APP_DIR/deployments.log"; echo; docker ps --filter name=secretbot --format '{{.Names}} {{.Image}} {{.Status}}'; } > out/deploy-evidence.txt 2>&1 || true
+          cat out/deploy-evidence.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: deploy-evidence
+          path: out/deploy-evidence.txt
+          retention-days: 30
+          if-no-files-found: warn

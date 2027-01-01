@@ -9,8 +9,10 @@
 | SAST-02 | gosec G304 | internal/config/config.go, `os.Open(path)` у `LoadDotEnv` | Єдиний виклик у продуктовому коді — `config.LoadDotEnv(".env")` із літералом; шлях не залежить від користувацького вводу чи мережі. | `grep -rn LoadDotEnv` (виклики лише в cmd/bot та тестах) |
 | SAST-06 | gosec G101 | cmd/dastrunner/main.go, константа `token` | Синтетичний токен для локального fake-сервера; сервер приймає лише його. | огляд коду |
 | SAST-07 | gosec G304 | cmd/dastrunner/main.go, `os.ReadFile(path)` у `sha` | Шлях до бінарника бота задає оператор прапорцем `-bot`; локальний інструмент, не мережевий вхід. | огляд коду |
+| SAST-12 | gosec G304 | internal/health/health.go, `os.ReadFile(path)` у `Check` | Шлях береться зі змінної середовища HEALTH_FILE, яку задає оператор образу; користувацького чи мережевого вводу немає. | огляд коду; тест `TestCheckCases` |
+| SAST-13 | gosec G204, G702 | cmd/smoke/main.go, функція `command` (єдине місце запуску процесів) | Інструмент CI запускає docker/бінарник; аргументи задає оператор (прапорці), перевіряються `validate()` (шаблон посилання на образ, hex-commit); оболонка не використовується. | огляд коду; запуск `smoke -image 'x;rm -rf /'` завершується кодом 2 |
+| SECRET-01 | gitleaks generic-api-key | .env.example:4 (`.gitleaksignore`) | Значення `replace_with_64_hex_chars` — заглушка, не ключ. | тест `TestEnvExampleContainsOnlyUnusablePlaceholders`: значення з .env.example не утворюють валідної конфігурації |
+| SECRET-02 | gitleaks generic-api-key | deploy/secretbot.env.example:3 (`.gitleaksignore`) | Заглушка в прикладі файлу секретів хоста (реальний файл лежить лише на хості, chmod 600, поза git). | той самий тест: приклад не утворює чинної конфігурації |
 | SCOPE-01 | gosec `-exclude-dir` | security/control | Контрольний навмисно вразливий модуль; сканується окремо (`scripts/sast-control.ps1`), у застосунок не входить. | `scripts/sast-control.ps1` доводить, що він виявляє G404, G204, G306 |
 
-Перелік має збігатися з `grep -rn "#nosec" --include=*.go .`. Записів у `.gitleaksignore` немає: під час ЛР №11 gitleaks не позначав жодного файла репозиторію.
-
-Примітка (не виняток): локальний файл `.env` з робочим ключем не входить до репозиторію (у `.gitignore`; `git ls-files .env` порожній, `git log --all -- .env` порожній), але сканування робочого каталогу з `--no-git` його бачить і дає 1 сигнал `generic-api-key`. Для перевірки репозиторію використовують `gitleaks detect --source . --redact` (історія git) — результат 0 знахідок; у чистому клоні (CI) `.env` відсутній.
+Кількість `#nosec` у коді (6, без security/control) має збігатися зі значенням `MAX_NOSEC` у scripts/ci/sast.sh: нове придушення без запису тут і без підвищення ліміту в тому самому PR блокує пайплайн.
