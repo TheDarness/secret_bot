@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Складання й запуск відокремлені. Ціль образу: linux/amd64 — задається явно під час складання:
 #   docker build --platform linux/amd64 ...  (scripts/ci/image-build.sh); smoke-перевірка підтверджує платформу.
-ARG GO_IMAGE=golang:1.25-alpine
+ARG GO_IMAGE=golang:1.26-alpine
 ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot
 
 FROM ${GO_IMAGE} AS build
